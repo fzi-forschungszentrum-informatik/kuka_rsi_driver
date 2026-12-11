@@ -28,6 +28,8 @@ status_broadcaster:
 
 joint_trajectory_controller:
   ros__parameters:
+    interpolate_from_desired_state: true
+
     joints:
       - $(var prefix)joint_a1
       - $(var prefix)joint_a2
