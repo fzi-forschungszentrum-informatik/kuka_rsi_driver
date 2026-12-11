@@ -33,7 +33,6 @@
  */
 #include "kuka_rsi_driver/phase_estimator.h"
 
-#include <cmath>
 #include <numbers>
 #include <numeric>
 
@@ -74,24 +73,14 @@ void PhaseEstimator::signalPacket(std::chrono::steady_clock::time_point time)
   const auto offset = static_cast<std::ptrdiff_t>(m_last_write.count) -
                       static_cast<std::ptrdiff_t>(m_last_packet.count) - 1;
 
-  m_filter_buf.push_front(local_phase);
-  const auto filter_sum = std::transform_reduce(m_filter_buf.cbegin(),
-                                                m_filter_buf.cend(),
-                                                0.0,
-                                                std::plus{},
-                                                [local_phase](double d) -> double {
-                                                  const double diff = d - local_phase;
-                                                  if (std::fabs(diff) > 0.5)
-                                                  {
-                                                    return d - std::copysign(1.0, diff);
-                                                  }
-                                                  else
-                                                  {
-                                                    return d;
-                                                  }
-                                                });
+  // A new write adds one to the offset and subtracts one from the local phase, so their sum doesn't
+  // wrap and can be averaged directly
+  m_filter_buf.push_front(static_cast<double>(offset) + local_phase);
+  const auto filter_sum = std::accumulate(m_filter_buf.cbegin(), m_filter_buf.cend(), 0.0);
 
-  m_last_estimate.phase  = filter_sum / static_cast<double>(m_filter_buf.size());
+  // Convert back to the phase relative to the newest command
+  m_last_estimate.phase =
+    filter_sum / static_cast<double>(m_filter_buf.size()) - static_cast<double>(offset);
   m_last_estimate.offset = offset;
 
   // Bookkeeping
