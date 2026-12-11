@@ -39,20 +39,11 @@
 namespace kuka_rsi_driver {
 
 PhaseEstimator::PhaseEstimator()
-  : m_filter_buf{15}
+  : m_last_packet{}
+  , m_last_write{}
+  , m_filter_buf{15}
+  , m_last_estimate{}
 {
-  zeroOffset();
-}
-
-void PhaseEstimator::zeroOffset()
-{
-  SignalRecord empty_signal{};
-  m_last_write  = SignalRecord{};
-  m_last_packet = SignalRecord{};
-
-  m_filter_buf.clear();
-
-  m_last_estimate = Estimate{};
 }
 
 void PhaseEstimator::signalWrite(std::chrono::steady_clock::time_point time)
@@ -63,6 +54,16 @@ void PhaseEstimator::signalWrite(std::chrono::steady_clock::time_point time)
 
 void PhaseEstimator::signalPacket(std::chrono::steady_clock::time_point time)
 {
+  // Without recent commands there is no phase to estimate, so start counting from this packet. This
+  // includes startup, where no command has been written yet.
+  if (time - m_last_write.time > std::chrono::milliseconds{50})
+  {
+    m_last_packet      = SignalRecord{0, time};
+    m_last_write.count = 0;
+    m_filter_buf.clear();
+    return;
+  }
+
   const auto since_last_packet =
     std::chrono::duration_cast<std::chrono::nanoseconds>(time - m_last_packet.time).count();
   const auto since_last_write =

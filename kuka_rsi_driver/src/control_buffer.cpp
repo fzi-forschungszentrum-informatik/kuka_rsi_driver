@@ -90,11 +90,6 @@ std::shared_ptr<RsiState> ControlBuffer::popStates()
   return std::move(states[states.size() - 1]);
 }
 
-void ControlBuffer::zeroOffsets()
-{
-  m_phase_estimator.zeroOffset();
-}
-
 PhaseEstimator& ControlBuffer::phaseEstimator()
 {
   return m_phase_estimator;

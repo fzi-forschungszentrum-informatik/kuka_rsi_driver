@@ -265,8 +265,6 @@ KukaRsiHardwareInterface::on_configure(const rclcpp_lifecycle::State& previous_s
         set_command(m_joint_command_pos_ifaces[i], state->axis_actual_pos[i] * M_PI / 180.);
       }
 
-      m_control_buf->zeroOffsets();
-
       RCLCPP_INFO(get_logger(), "Initialized RSI communication");
       return hardware_interface::CallbackReturn::SUCCESS;
     }
