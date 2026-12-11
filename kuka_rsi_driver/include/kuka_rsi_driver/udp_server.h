@@ -41,6 +41,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <sys/socket.h>
 #include <vector>
 
 namespace kuka_rsi_driver {
@@ -48,6 +49,12 @@ namespace kuka_rsi_driver {
 class UdpServer
 {
 public:
+  struct Packet
+  {
+    std::size_t size;
+    std::chrono::steady_clock::time_point receive_time;
+  };
+
   UdpServer(const std::string& address, unsigned short port, std::chrono::milliseconds timeout);
   ~UdpServer();
 
@@ -56,10 +63,12 @@ public:
   UdpServer(const UdpServer&)            = delete;
   UdpServer& operator=(const UdpServer&) = delete;
 
-  std::optional<std::size_t> receive(std::span<std::byte> target);
+  std::optional<Packet> receive(std::span<std::byte> target);
   void send(std::span<const std::byte> data);
 
 private:
+  static std::chrono::steady_clock::time_point packetReceiveTime(struct msghdr& msg);
+
   int m_socket_fd;
   int m_epoll_fd;
 

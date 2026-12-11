@@ -94,18 +94,17 @@ void ControlThread::run()
     // Get current command
     m_control_buf->syncCommands();
 
-    if (const auto bytes_received =
-          m_udp_server.receive(std::as_writable_bytes(m_rsi_parser.buffer()));
-        bytes_received.has_value())
+    if (const auto packet = m_udp_server.receive(std::as_writable_bytes(m_rsi_parser.buffer()));
+        packet.has_value())
     {
       m_control_buf->syncCommands();
-      m_control_buf->phaseEstimator().signalPacket();
+      m_control_buf->phaseEstimator().signalPacket(packet->receive_time);
 
       const auto phase_estimate = m_control_buf->phaseEstimator().estimate();
       KUKA_RSI_DRIVER_TRACEPOINT(rsi_packet_received, phase_estimate.phase, phase_estimate.offset);
 
       // Parse RSI state
-      const auto rsi_state = m_rsi_parser.parseBuffer(*bytes_received);
+      const auto rsi_state = m_rsi_parser.parseBuffer(packet->size);
 
       if (!m_cmd_offset)
       {

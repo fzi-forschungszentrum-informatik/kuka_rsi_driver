@@ -62,14 +62,12 @@ void PhaseEstimator::signalWrite(std::chrono::steady_clock::time_point time)
   m_last_write.time = time;
 }
 
-void PhaseEstimator::signalPacket()
+void PhaseEstimator::signalPacket(std::chrono::steady_clock::time_point time)
 {
-  const auto time_now = std::chrono::steady_clock::now();
-
   const auto since_last_packet =
-    std::chrono::duration_cast<std::chrono::nanoseconds>(time_now - m_last_packet.time).count();
+    std::chrono::duration_cast<std::chrono::nanoseconds>(time - m_last_packet.time).count();
   const auto since_last_write =
-    std::chrono::duration_cast<std::chrono::nanoseconds>(time_now - m_last_write.time).count();
+    std::chrono::duration_cast<std::chrono::nanoseconds>(time - m_last_write.time).count();
 
   const auto local_phase =
     (static_cast<double>(since_last_write) / static_cast<double>(since_last_packet));
@@ -98,7 +96,7 @@ void PhaseEstimator::signalPacket()
 
   // Bookkeeping
   ++m_last_packet.count;
-  m_last_packet.time = time_now;
+  m_last_packet.time = time;
 }
 
 PhaseEstimator::Estimate PhaseEstimator::estimate() const

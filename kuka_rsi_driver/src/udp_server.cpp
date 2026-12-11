@@ -40,6 +40,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cstring>
 #include <iostream>
 
 namespace kuka_rsi_driver {
@@ -54,6 +55,14 @@ UdpServer::UdpServer(const std::string& address,
   {
     int error = errno;
     throw std::runtime_error{fmt::format("Could not open socket: {}", strerror(error))};
+  }
+
+  // Let the kernel timestamp incoming packets
+  const int enable = 1;
+  if (setsockopt(m_socket_fd, SOL_SOCKET, SO_TIMESTAMPNS, &enable, sizeof(enable)) == -1)
+  {
+    int error = errno;
+    throw std::runtime_error{fmt::format("Could not enable timestamping: {}", strerror(error))};
   }
 
   // Bind server address to socket
@@ -107,7 +116,7 @@ UdpServer::~UdpServer()
   }
 }
 
-std::optional<std::size_t> UdpServer::receive(std::span<std::byte> target)
+std::optional<UdpServer::Packet> UdpServer::receive(std::span<std::byte> target)
 {
   if (int wait_ret = epoll_wait(m_epoll_fd,
                                 reinterpret_cast<struct epoll_event*>(&m_epoll_events[0]),
@@ -120,14 +129,23 @@ std::optional<std::size_t> UdpServer::receive(std::span<std::byte> target)
   }
   else if (wait_ret > 0)
   {
-    m_client_addr_len = sizeof(struct sockaddr_in);
-    if (const auto recv_ret = recvfrom(m_socket_fd,
-                                       &target[0],
-                                       target.size(),
-                                       MSG_DONTWAIT,
-                                       reinterpret_cast<struct sockaddr*>(&m_client_addr),
-                                       &m_client_addr_len);
-        recv_ret == -1)
+    struct iovec iov
+    {
+      target.data(), target.size()
+    };
+    alignas(struct cmsghdr) char control[CMSG_SPACE(sizeof(struct timespec))];
+
+    struct msghdr msg
+    {
+    };
+    msg.msg_name       = &m_client_addr;
+    msg.msg_namelen    = sizeof(m_client_addr);
+    msg.msg_iov        = &iov;
+    msg.msg_iovlen     = 1;
+    msg.msg_control    = control;
+    msg.msg_controllen = sizeof(control);
+
+    if (const auto recv_ret = recvmsg(m_socket_fd, &msg, MSG_DONTWAIT); recv_ret == -1)
     {
       int error = errno;
 
@@ -140,7 +158,8 @@ std::optional<std::size_t> UdpServer::receive(std::span<std::byte> target)
     }
     else if (recv_ret > 0)
     {
-      return recv_ret;
+      m_client_addr_len = msg.msg_namelen;
+      return Packet{static_cast<std::size_t>(recv_ret), packetReceiveTime(msg)};
     }
   }
 
@@ -164,6 +183,36 @@ void UdpServer::send(std::span<const std::byte> data)
   {
     throw std::runtime_error{fmt::format("Only sent {} of {} bytes", ret, data.size())};
   }
+}
+
+std::chrono::steady_clock::time_point UdpServer::packetReceiveTime(struct msghdr& msg)
+{
+  using namespace std::chrono;
+
+  for (auto* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg))
+  {
+    if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_TIMESTAMPNS)
+    {
+      struct timespec ts;
+      std::memcpy(&ts, CMSG_DATA(cmsg), sizeof(ts));
+
+      // This uses system_clock and needs to be converted to steady_clock to make sure clock steps
+      // (e.g. NTP) don't disrupt the driver.
+      const system_clock::time_point stamp{seconds{ts.tv_sec} + nanoseconds{ts.tv_nsec}};
+      const auto steady_now = steady_clock::now();
+      const auto age        = system_clock::now() - stamp;
+
+      // Sanity check: Make sure there was no system clock step after the packet arrived
+      if (age < 0ms || age > 100ms)
+      {
+        return steady_now;
+      }
+
+      return steady_now - age;
+    }
+  }
+
+  throw std::runtime_error{"Received packet without kernel timestamp"};
 }
 
 } // namespace kuka_rsi_driver
