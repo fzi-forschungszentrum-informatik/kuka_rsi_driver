@@ -22,6 +22,7 @@
     initial_positions:=${dict(joint_a1=0.0,joint_a2=0.0,joint_a3=0.0,joint_a4=0.0,joint_a5=0.0,joint_a6=0.0)}
     rsi_listen_ip
     rsi_listen_port:=49152
+    control_thread_priority:=60
     ">
     <ros2_control name="${name}" type="system" rw_rate="${rw_rate}">
       <hardware>
@@ -34,6 +35,7 @@
           <plugin>kuka_rsi_driver/KukaRsiHardwareInterface</plugin>
           <param name="listen_address">${rsi_listen_ip}</param>
           <param name="listen_port">${rsi_listen_port}</param>
+          <param name="control_thread_priority">${control_thread_priority}</param>
         </xacro:unless>
       </hardware>
 

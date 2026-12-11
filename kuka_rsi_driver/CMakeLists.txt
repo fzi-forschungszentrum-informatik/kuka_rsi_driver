@@ -33,6 +33,7 @@ set(ROS_DEPENDENCIES
   pluginlib
   rclcpp
   rclcpp_lifecycle
+  realtime_tools
 )
 foreach(DEP ${ROS_DEPENDENCIES})
   find_package(${DEP} REQUIRED)
