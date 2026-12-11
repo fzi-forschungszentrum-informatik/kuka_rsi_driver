@@ -83,7 +83,7 @@ UdpServer::UdpServer(const std::string& address,
 
   // Set up epoll events
   struct epoll_event epoll_ev;
-  epoll_ev.events = EPOLLIN | EPOLLET;
+  epoll_ev.events = EPOLLIN;
   if (epoll_ctl(m_epoll_fd, EPOLL_CTL_ADD, m_socket_fd, &epoll_ev) == -1)
   {
     int error = errno;
