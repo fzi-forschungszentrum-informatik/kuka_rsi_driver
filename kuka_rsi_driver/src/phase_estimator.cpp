@@ -33,27 +33,17 @@
  */
 #include "kuka_rsi_driver/phase_estimator.h"
 
-#include <cmath>
 #include <numbers>
 #include <numeric>
 
 namespace kuka_rsi_driver {
 
 PhaseEstimator::PhaseEstimator()
-  : m_filter_buf{15}
+  : m_last_packet{}
+  , m_last_write{}
+  , m_filter_buf{15}
+  , m_last_estimate{}
 {
-  zeroOffset();
-}
-
-void PhaseEstimator::zeroOffset()
-{
-  SignalRecord empty_signal{};
-  m_last_write  = SignalRecord{};
-  m_last_packet = SignalRecord{};
-
-  m_filter_buf.clear();
-
-  m_last_estimate = Estimate{};
 }
 
 void PhaseEstimator::signalWrite(std::chrono::steady_clock::time_point time)
@@ -62,43 +52,41 @@ void PhaseEstimator::signalWrite(std::chrono::steady_clock::time_point time)
   m_last_write.time = time;
 }
 
-void PhaseEstimator::signalPacket()
+void PhaseEstimator::signalPacket(std::chrono::steady_clock::time_point time)
 {
-  const auto time_now = std::chrono::steady_clock::now();
+  // Without recent commands there is no phase to estimate, so start counting from this packet. This
+  // includes startup, where no command has been written yet.
+  if (time - m_last_write.time > std::chrono::milliseconds{50})
+  {
+    m_last_packet      = SignalRecord{0, time};
+    m_last_write.count = 0;
+    m_filter_buf.clear();
+    return;
+  }
 
   const auto since_last_packet =
-    std::chrono::duration_cast<std::chrono::nanoseconds>(time_now - m_last_packet.time).count();
+    std::chrono::duration_cast<std::chrono::nanoseconds>(time - m_last_packet.time).count();
   const auto since_last_write =
-    std::chrono::duration_cast<std::chrono::nanoseconds>(time_now - m_last_write.time).count();
+    std::chrono::duration_cast<std::chrono::nanoseconds>(time - m_last_write.time).count();
 
   const auto local_phase =
     (static_cast<double>(since_last_write) / static_cast<double>(since_last_packet));
   const auto offset = static_cast<std::ptrdiff_t>(m_last_write.count) -
                       static_cast<std::ptrdiff_t>(m_last_packet.count) - 1;
 
-  m_filter_buf.push_front(local_phase);
-  const auto filter_sum = std::transform_reduce(m_filter_buf.cbegin(),
-                                                m_filter_buf.cend(),
-                                                0.0,
-                                                std::plus{},
-                                                [local_phase](double d) -> double {
-                                                  const double diff = d - local_phase;
-                                                  if (std::fabs(diff) > 0.5)
-                                                  {
-                                                    return d - std::copysign(1.0, diff);
-                                                  }
-                                                  else
-                                                  {
-                                                    return d;
-                                                  }
-                                                });
+  // A new write adds one to the offset and subtracts one from the local phase, so their sum doesn't
+  // wrap and can be averaged directly
+  m_filter_buf.push_front(static_cast<double>(offset) + local_phase);
+  const auto filter_sum = std::accumulate(m_filter_buf.cbegin(), m_filter_buf.cend(), 0.0);
 
-  m_last_estimate.phase  = filter_sum / static_cast<double>(m_filter_buf.size());
+  // Convert back to the phase relative to the newest command
+  m_last_estimate.phase =
+    filter_sum / static_cast<double>(m_filter_buf.size()) - static_cast<double>(offset);
   m_last_estimate.offset = offset;
 
   // Bookkeeping
   ++m_last_packet.count;
-  m_last_packet.time = time_now;
+  m_last_packet.time = time;
 }
 
 PhaseEstimator::Estimate PhaseEstimator::estimate() const

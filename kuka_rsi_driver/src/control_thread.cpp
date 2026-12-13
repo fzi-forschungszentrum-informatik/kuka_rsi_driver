@@ -38,22 +38,28 @@
 #include "kuka_rsi_driver/tracing.h"
 
 #include <rclcpp/rclcpp.hpp>
+#include <realtime_tools/realtime_helpers.hpp>
+
+#include <cerrno>
+#include <cstring>
 
 namespace kuka_rsi_driver {
 
 ControlThread::ControlThread(const std::string& sentype,
                              const std::string& listen_address,
                              unsigned short listen_port,
+                             int thread_priority,
                              ControlBuffer* control_buf,
                              RsiFactory* rsi_factory,
                              rclcpp::Logger log)
   : m_log{std::move(log)}
   , m_udp_server{listen_address, listen_port, std::chrono::milliseconds{1}}
   , m_rsi_parser{m_log, rsi_factory}
+  , m_rsi_cmd{rsi_factory->createCommand()}
   , m_rsi_writer{sentype, m_log}
   , m_control_buf{control_buf}
   , m_initial_cmd{rsi_factory->createCommand()}
-  , m_rsi_cmd{rsi_factory->createCommand()}
+  , m_thread_priority{thread_priority}
 {
   m_write_buf.resize(1024);
 
@@ -89,23 +95,32 @@ bool ControlThread::running() const
 
 void ControlThread::run()
 {
+  // This applies to the calling thread, so it needs to be done from within the control thread
+  realtime_tools::set_current_thread_name("rsi_control");
+  if (!realtime_tools::configure_sched_fifo(m_thread_priority))
+  {
+    RCLCPP_WARN(m_log,
+                "Could not set real-time priority %d for control thread: %s",
+                m_thread_priority,
+                strerror(errno));
+  }
+
   while (!m_thread_stop.load())
   {
     // Get current command
     m_control_buf->syncCommands();
 
-    if (const auto bytes_received =
-          m_udp_server.receive(std::as_writable_bytes(m_rsi_parser.buffer()));
-        bytes_received.has_value())
+    if (const auto packet = m_udp_server.receive(std::as_writable_bytes(m_rsi_parser.buffer()));
+        packet.has_value())
     {
       m_control_buf->syncCommands();
-      m_control_buf->phaseEstimator().signalPacket();
+      m_control_buf->phaseEstimator().signalPacket(packet->receive_time);
 
       const auto phase_estimate = m_control_buf->phaseEstimator().estimate();
       KUKA_RSI_DRIVER_TRACEPOINT(rsi_packet_received, phase_estimate.phase, phase_estimate.offset);
 
       // Parse RSI state
-      const auto rsi_state = m_rsi_parser.parseBuffer(*bytes_received);
+      const auto rsi_state = m_rsi_parser.parseBuffer(packet->size);
 
       if (!m_cmd_offset)
       {
@@ -123,20 +138,6 @@ void ControlThread::run()
       {
         m_initial_cmd.axis_command_pos = rsi_state->axis_setpoint_pos;
         cmd                            = &m_initial_cmd;
-      }
-
-      if (!m_control_buf->pushState(rsi_state))
-      {
-        RCLCPP_ERROR(m_log, "Hardware interface is not keeping up with RSI states");
-        /*
-         * TODO What can be done here?
-         *
-         * Apparently hardware activation can create larger gaps in the read/write cycle
-         */
-        /*
-        m_thread_stop.store(true);
-        return;
-        */
       }
 
       // Apply offset to command
@@ -157,6 +158,21 @@ void ControlThread::run()
       // Send back command
       const auto response_size = m_rsi_writer.writeCommand(m_rsi_cmd, rsi_state->ipoc, m_write_buf);
       m_udp_server.send(std::as_bytes(std::span<const char>{m_write_buf.data(), response_size}));
+
+      // Only do this after responding, as logging could otherwise delay the response
+      if (!m_control_buf->pushState(rsi_state))
+      {
+        RCLCPP_ERROR(m_log, "Hardware interface is not keeping up with RSI states");
+        /*
+         * TODO What can be done here?
+         *
+         * Apparently hardware activation can create larger gaps in the read/write cycle
+         */
+        /*
+        m_thread_stop.store(true);
+        return;
+        */
+      }
     }
   }
 }

@@ -87,12 +87,15 @@ std::shared_ptr<RsiState> ControlBuffer::popStates()
     return nullptr;
   }
 
-  return std::move(states[states.size() - 1]);
-}
+  auto latest = std::move(states.back());
 
-void ControlBuffer::zeroOffsets()
-{
-  m_phase_estimator.zeroOffset();
+  // Release skipped states, as they would otherwise keep their RsiFactory entries in use
+  for (auto& state : states)
+  {
+    state.reset();
+  }
+
+  return latest;
 }
 
 PhaseEstimator& ControlBuffer::phaseEstimator()

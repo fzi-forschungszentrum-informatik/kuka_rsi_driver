@@ -214,9 +214,19 @@ hardware_interface::CallbackReturn KukaRsiHardwareInterface::on_init(
 
   try
   {
+    // Response has a hard deadline, so default to a higher priority then the controller manager
+    // default (50)
+    int control_thread_priority = 60;
+    const auto priority_it      = info_.hardware_parameters.find("control_thread_priority");
+    if (priority_it != info_.hardware_parameters.end())
+    {
+      control_thread_priority = std::stoi(priority_it->second);
+    }
+
     m_control_thread.emplace(sentype,
                              listen_address,
                              std::stoi(listen_port),
+                             control_thread_priority,
                              &(*m_control_buf),
                              &(*m_rsi_factory),
                              get_logger());
@@ -254,8 +264,6 @@ KukaRsiHardwareInterface::on_configure(const rclcpp_lifecycle::State& previous_s
       {
         set_command(m_joint_command_pos_ifaces[i], state->axis_actual_pos[i] * M_PI / 180.);
       }
-
-      m_control_buf->zeroOffsets();
 
       RCLCPP_INFO(get_logger(), "Initialized RSI communication");
       return hardware_interface::CallbackReturn::SUCCESS;

@@ -74,7 +74,6 @@ public:
   bool pushState(std::shared_ptr<RsiState> state);
   std::shared_ptr<RsiState> popStates();
 
-  void zeroOffsets();
   PhaseEstimator& phaseEstimator();
 
   /*! \brief Interpolate between stored commands

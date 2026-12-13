@@ -52,10 +52,8 @@ public:
 
   explicit PhaseEstimator();
 
-  void zeroOffset();
-
   void signalWrite(std::chrono::steady_clock::time_point time);
-  void signalPacket();
+  void signalPacket(std::chrono::steady_clock::time_point time);
 
   Estimate estimate() const;
 

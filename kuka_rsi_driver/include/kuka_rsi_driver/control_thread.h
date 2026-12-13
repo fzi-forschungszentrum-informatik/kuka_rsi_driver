@@ -56,6 +56,7 @@ public:
   ControlThread(const std::string& sentype,
                 const std::string& listen_address,
                 unsigned short listen_port,
+                int thread_priority,
                 ControlBuffer* control_buf,
                 RsiFactory* rsi_factory,
                 rclcpp::Logger log);
@@ -86,6 +87,7 @@ private:
 
   std::optional<JointArray> m_cmd_offset;
 
+  int m_thread_priority;
   std::thread m_thread;
   std::atomic<bool> m_thread_stop;
 
